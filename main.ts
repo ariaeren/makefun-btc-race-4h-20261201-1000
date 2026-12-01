@@ -21,8 +21,14 @@ const SYMBOL = 'CBBTC';
 const MIN_NOTIONAL = 100_000_000n;
 /** One slice: the smallest trade, so the most impact-free and the cheapest way to add fills. */
 const SLICE = MIN_NOTIONAL;
+/** Trim slice: a bit over $100 so the sell's next-open proceeds still clear the $100 buy minimum
+ *  after an adverse open gap (the sell is decided at the close and filled at the next open). */
+const TRIM_VALUE = 101_500_000n;
 /** Our own filled orders we want before we stop adding compliance fills; the race needs 20. */
-const TARGET_FILLS = 22;
+const TARGET_FILLS = 20;
+/** Buys needed to put the whole balance to work one $100 slice per bar; after that every buy
+ *  reinvests all available cash (a trim's proceeds), so no cash is ever stranded. */
+const RAMP_FILLS = 10;
 /** First trim bar, then one every TRIM_EVERY bars while under target (and while holding). */
 const TRIM_START = 14;
 const TRIM_EVERY = 4;
@@ -53,7 +59,7 @@ function decide(state: BarsState): OrderInput[] {
   // 1) Trim a slice while we still need fills, on the early cadence, holding a real position.
   const cycleBar = seq >= TRIM_START && (seq - TRIM_START) % TRIM_EVERY === 0;
   if (cycleBar && fills < TARGET_FILLS && posQty > 0n) {
-    let qty = qtyWorth(state, SLICE);
+    let qty = qtyWorth(state, TRIM_VALUE);
     if (qty >= posQty) qty = posQty;
     const soldVal = state.value(SYMBOL, qty, close);
     // Never leave dust below the minimum notional: empty the position instead.
@@ -64,7 +70,7 @@ function decide(state: BarsState): OrderInput[] {
   // 2) Otherwise keep buying a slice while there is cash: builds the core, then buys back the
   //    slice each trim sold one bar earlier.
   const room = state.weightRoom(SYMBOL);
-  let notional = SLICE;
+  let notional = fills < RAMP_FILLS ? SLICE : state.cash;
   if (notional > state.cash) notional = state.cash;
   if (notional > room) notional = room;
   if (notional >= MIN_NOTIONAL) {
